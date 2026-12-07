@@ -1,0 +1,47 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>IOQM Bulk Result Checker</title>
+</head>
+<body>
+
+    <h2>IOQM Bulk Result Checker</h2>
+    <p>Mini Version 1.0</p>
+
+    <hr>
+
+    <h3>Upload Student Excel File</h3>
+
+    <input type="file" id="excelFile" accept=".xlsx,.xls,.csv">
+
+    <hr>
+
+    <h3>Batch Statistics</h3>
+
+    <p>Total Students: <span id="totalStudents">0</span></p>
+    <p>Valid Records: <span id="validRecords">0</span></p>
+    <p>Invalid Records: <span id="invalidRecords">0</span></p>
+
+    <hr>
+
+    <h3>Student Records</h3>
+
+    <p id="message">No file uploaded yet.</p>
+
+    <table border="1" cellpadding="8">
+        <thead>
+            <tr>
+                <th>Roll Number</th>
+                <th>DOB</th>
+                <th>Status</th>
+            </tr>
+        </thead>
+        <tbody id="studentTable">
+        </tbody>
+    </table>
+
+</body>
+</html>
