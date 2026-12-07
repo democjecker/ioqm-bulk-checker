@@ -5,7 +5,11 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>IOQM Bulk Result Checker</title>
+
+    <!-- Excel reading library -->
+    <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 </head>
+
 <body>
 
     <h2>IOQM Bulk Result Checker</h2>
@@ -17,6 +21,8 @@
 
     <input type="file" id="excelFile" accept=".xlsx,.xls,.csv">
 
+    <p id="message">No file uploaded yet.</p>
+
     <hr>
 
     <h3>Batch Statistics</h3>
@@ -24,12 +30,11 @@
     <p>Total Students: <span id="totalStudents">0</span></p>
     <p>Valid Records: <span id="validRecords">0</span></p>
     <p>Invalid Records: <span id="invalidRecords">0</span></p>
+    <p>Estimated Batches (60 per batch): <span id="batchCount">0</span></p>
 
     <hr>
 
     <h3>Student Records</h3>
-
-    <p id="message">No file uploaded yet.</p>
 
     <table border="1" cellpadding="8">
         <thead>
@@ -39,9 +44,183 @@
                 <th>Status</th>
             </tr>
         </thead>
-        <tbody id="studentTable">
-        </tbody>
+
+        <tbody id="studentTable"></tbody>
     </table>
+
+    <script>
+        const fileInput = document.getElementById("excelFile");
+
+        fileInput.addEventListener("change", handleFile);
+
+        function normalizeHeader(value) {
+            return String(value || "")
+                .toLowerCase()
+                .replace(/[^a-z0-9]/g, "");
+        }
+
+        function formatDOB(value) {
+
+            if (value instanceof Date && !isNaN(value)) {
+                return [
+                    String(value.getDate()).padStart(2, "0"),
+                    String(value.getMonth() + 1).padStart(2, "0"),
+                    value.getFullYear()
+                ].join("/");
+            }
+
+            if (typeof value === "number") {
+                const parsed = XLSX.SSF.parse_date_code(value);
+
+                if (!parsed) return "";
+
+                return [
+                    String(parsed.d).padStart(2, "0"),
+                    String(parsed.m).padStart(2, "0"),
+                    parsed.y
+                ].join("/");
+            }
+
+            const dob = String(value || "").trim();
+
+            const match = dob.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})$/);
+
+            if (!match) return "";
+
+            const day = Number(match[1]);
+            const month = Number(match[2]);
+            const year = Number(match[3]);
+
+            const date = new Date(year, month - 1, day);
+
+            if (
+                date.getFullYear() !== year ||
+                date.getMonth() !== month - 1 ||
+                date.getDate() !== day
+            ) {
+                return "";
+            }
+
+            return [
+                String(day).padStart(2, "0"),
+                String(month).padStart(2, "0"),
+                year
+            ].join("/");
+        }
+
+        async function handleFile(event) {
+
+            const file = event.target.files[0];
+
+            if (!file) return;
+
+            const message = document.getElementById("message");
+            const table = document.getElementById("studentTable");
+
+            message.textContent = "Reading Excel file...";
+            table.innerHTML = "";
+
+            try {
+
+                const buffer = await file.arrayBuffer();
+
+                const workbook = XLSX.read(buffer, {
+                    type: "array",
+                    cellDates: true
+                });
+
+                const sheet = workbook.Sheets[workbook.SheetNames[0]];
+
+                const rows = XLSX.utils.sheet_to_json(sheet, {
+                    header: 1,
+                    defval: ""
+                });
+
+                if (rows.length < 2) {
+                    throw new Error("The Excel file has no student records.");
+                }
+
+                const headers = rows[0].map(normalizeHeader);
+
+                const rollIndex = headers.findIndex(
+                    h => h.includes("roll")
+                );
+
+                const dobIndex = headers.findIndex(
+                    h => h === "dob" || h.includes("dateofbirth")
+                );
+
+                if (rollIndex === -1 || dobIndex === -1) {
+                    throw new Error(
+                        "Could not identify Roll Number and DOB columns. Please use headers such as Roll Number and DOB."
+                    );
+                }
+
+                const seenRollNumbers = new Set();
+
+                let total = 0;
+                let valid = 0;
+                let invalid = 0;
+
+                rows.slice(1).forEach(row => {
+
+                    const roll = String(row[rollIndex] ?? "").trim();
+                    const dob = formatDOB(row[dobIndex]);
+
+                    if (!roll && !row[dobIndex]) return;
+
+                    total++;
+
+                    let status = "Valid";
+
+                    if (!roll || !dob) {
+                        status = "Invalid data";
+                    } else if (seenRollNumbers.has(roll)) {
+                        status = "Duplicate roll number";
+                    }
+
+                    if (roll) {
+                        seenRollNumbers.add(roll);
+                    }
+
+                    if (status === "Valid") {
+                        valid++;
+                    } else {
+                        invalid++;
+                    }
+
+                    const tr = document.createElement("tr");
+
+                    [roll || "—", dob || "—", status].forEach(value => {
+                        const td = document.createElement("td");
+                        td.textContent = value;
+                        tr.appendChild(td);
+                    });
+
+                    table.appendChild(tr);
+                });
+
+                document.getElementById("totalStudents").textContent = total;
+                document.getElementById("validRecords").textContent = valid;
+                document.getElementById("invalidRecords").textContent = invalid;
+                document.getElementById("batchCount").textContent =
+                    Math.ceil(valid / 60);
+
+                message.textContent =
+                    "File processed successfully: " + file.name;
+
+            } catch (error) {
+
+                message.textContent = "Error: " + error.message;
+
+                document.getElementById("totalStudents").textContent = 0;
+                document.getElementById("validRecords").textContent = 0;
+                document.getElementById("invalidRecords").textContent = 0;
+                document.getElementById("batchCount").textContent = 0;
+
+            }
+        }
+    </script>
 
 </body>
 </html>
