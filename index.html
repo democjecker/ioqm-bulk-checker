@@ -1,619 +1,258 @@
-
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>IOQM Bulk Result Checker</title>
-
-    <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>IOQM Student Checker</title>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <style>
+    body{font-family:Arial,sans-serif;margin:18px;background:#f6f7f9;color:#222}
+    h1{font-size:24px;margin-bottom:6px}
+    .note{color:#555;font-size:14px;line-height:1.45}
+    .panel{background:#fff;border:1px solid #ddd;border-radius:9px;padding:14px;margin:14px 0}
+    button,input,select{font:inherit;padding:9px;margin:4px 4px 4px 0}
+    button{border:0;border-radius:6px;background:#175cd3;color:white;cursor:pointer}
+    button.secondary{background:#555}
+    button:disabled{opacity:.45;cursor:not-allowed}
+    .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:8px}
+    .stat{background:#f0f3f8;padding:10px;border-radius:7px}
+    .stat b{display:block;font-size:21px;margin-top:4px}
+    .table-wrap{overflow-x:auto}
+    table{border-collapse:collapse;width:100%;background:white;font-size:13px}
+    th,td{border:1px solid #ddd;padding:7px;text-align:left;white-space:nowrap}
+    th{background:#eef1f5}
+    .small{font-size:12px;color:#666}
+    .status-valid{color:#087443;font-weight:bold}
+    .status-invalid{color:#b42318;font-weight:bold}
+    .status-pending{color:#666}
+    .hidden{display:none}
+    @media(max-width:600px){body{margin:10px}.panel{padding:10px}h1{font-size:21px}}
+  </style>
 </head>
-
 <body>
+  <h1>IOQM Student Checker</h1>
+  <p class="note">Upload your Excel sheet, prepare a batch, verify each student through the official Student Login yourself, then record the result here. This page does not submit or store login credentials. Your spreadsheet is processed in this browser.</p>
 
-    <h2>IOQM Bulk Result Checker</h2>
-    <p>Mini Version 1.0</p>
+  <section class="panel">
+    <h3>1. Upload Excel file</h3>
+    <input type="file" id="fileInput" accept=".xlsx,.xls,.csv">
+    <div class="small">Required columns: Enrollment/Roll Number and DOB. DOB should preferably be DD/MM/YYYY.</div>
+    <div id="uploadMessage" class="note"></div>
+  </section>
 
-    <hr>
+  <section class="panel">
+    <h3>2. Overview</h3>
+    <div class="stats">
+      <div class="stat">Total records<b id="totalCount">0</b></div>
+      <div class="stat">Locally valid DOB<b id="localValidCount">0</b></div>
+      <div class="stat">Invalid DOB<b id="localInvalidCount">0</b></div>
+      <div class="stat">Verified valid<b id="verifiedValidCount">0</b></div>
+      <div class="stat">Verified invalid<b id="verifiedInvalidCount">0</b></div>
+      <div class="stat">Pending<b id="pendingCount">0</b></div>
+    </div>
+    <p id="batchInfo" class="note">No file loaded.</p>
+    <button id="prepareBtn" disabled>Prepare Next Batch</button>
+    <button id="resetBtn" class="secondary" disabled>Reset Batch Progress</button>
+    <button id="exportBtn" disabled>Export Excel Results</button>
+  </section>
 
-    <h3>Upload Student Excel File</h3>
-    <input type="file" id="excelFile" accept=".xlsx,.xls,.csv">
-    <p id="message">No file uploaded yet.</p>
+  <section class="panel">
+    <h3>3. Verification queue</h3>
+    <p class="note">For each row, open Student Login, check the enrollment number and DOB, return here, and choose the result. “Valid” means the official portal accepted the details; “Invalid” means it rejected them. Do not mark a record based only on the local DOB format check.</p>
+    <p><a href="https://ioqm.mtai.org.in/" target="_blank" rel="noopener">Open official IOQM Student Login website</a></p>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>#</th><th>Enrollment / Roll No.</th><th>DOB</th><th>Batch</th><th>Queue</th><th>Portal result</th></tr></thead>
+        <tbody id="queueBody"><tr><td colspan="6">Upload a file to create the queue.</td></tr></tbody>
+      </table>
+    </div>
+  </section>
 
-    <hr>
+  <section class="panel">
+    <h3>4. Student records</h3>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>#</th><th>Enrollment / Roll No.</th><th>DOB</th><th>Local DOB check</th><th>Portal verification</th></tr></thead>
+        <tbody id="recordsBody"><tr><td colspan="5">No records loaded.</td></tr></tbody>
+      </table>
+    </div>
+  </section>
 
-    <h3>Batch Statistics</h3>
+<script>
+(() => {
+  const BATCH_SIZE = 60;
+  let students = [];
+  let queue = [];
+  let preparedThrough = 0;
 
-    <p>Total Students: <span id="totalStudents">0</span></p>
-    <p>Valid Records: <span id="validRecords">0</span></p>
-    <p>Duplicate Records: <span id="duplicateRecords">0</span></p>
-    <p>Invalid Records: <span id="invalidRecords">0</span></p>
-    <p>Eligible for Checking: <span id="eligibleRecords">0</span></p>
-    <p>Total Batches: <span id="batchCount">0</span></p>
+  const $ = id => document.getElementById(id);
+  const esc = value => String(value ?? "").replace(/[&<>"']/g, c => ({
+    "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"
+  }[c]));
 
-    <hr>
+  function normalizeDob(value) {
+    if (value instanceof Date && !isNaN(value)) {
+      return `${String(value.getDate()).padStart(2,"0")}/${String(value.getMonth()+1).padStart(2,"0")}/${value.getFullYear()}`;
+    }
+    if (typeof value === "number" && window.XLSX && XLSX.SSF) {
+      const parts = XLSX.SSF.parse_date_code(value);
+      if (parts) return `${String(parts.d).padStart(2,"0")}/${String(parts.m).padStart(2,"0")}/${parts.y}`;
+    }
+    let s = String(value ?? "").trim();
+    if (!s) return "";
+    s = s.replace(/[.-]/g, "/");
+    const m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+    if (m) return `${m[1].padStart(2,"0")}/${m[2].padStart(2,"0")}/${m[3]}`;
+    return s;
+  }
 
-    <h3>Student Records</h3>
+  function validDob(dob) {
+    const m = String(dob).match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+    if (!m) return false;
+    const d = Number(m[1]), mo = Number(m[2]), y = Number(m[3]);
+    const date = new Date(y, mo-1, d);
+    return date.getFullYear()===y && date.getMonth()===mo-1 && date.getDate()===d;
+  }
 
-    <table border="1" cellpadding="8">
-        <thead>
-            <tr>
-                <th>Roll Number</th>
-                <th>DOB</th>
-                <th>Status</th>
-            </tr>
-        </thead>
-        <tbody id="studentTable"></tbody>
-    </table>
+  function headerIndex(headers, candidates) {
+    const normalized = headers.map(h => String(h ?? "").toLowerCase().replace(/[^a-z0-9]/g,""));
+    return normalized.findIndex(h => candidates.some(c => h.includes(c)));
+  }
 
-    <hr>
-
-    <h3>Processing Queue</h3>
-
-    <p>Eligible Students: <span id="queueCount">0</span></p>
-
-    <table border="1" cellpadding="8">
-        <thead>
-            <tr>
-                <th>Roll Number</th>
-                <th>DOB</th>
-                <th>Original Status</th>
-                <th>Queue Status</th>
-                <th>Batch</th>
-            </tr>
-        </thead>
-        <tbody id="queueTable"></tbody>
-    </table>
-
-    <hr>
-
-    <h3>Batch Controls</h3>
-
-    <p>Current Batch: <span id="currentBatch">0</span></p>
-    <p>Prepared Students: <span id="preparedCount">0</span></p>
-    <p>Remaining Students: <span id="remainingCount">0</span></p>
-
-    <button id="prepareButton" disabled>
-        Prepare Next Batch
-    </button>
-
-    <button id="resetButton" disabled>
-        Reset Batch Progress
-    </button>
-
-    <p id="batchMessage">Upload a file to begin.</p>
-
-    <hr>
-
-    <h3>Export Report</h3>
-
-    <button id="exportButton" disabled>
-        Download Excel Report
-    </button>
-
-    <p id="exportMessage">Upload and process a file to enable export.</p>
-
-    <script>
-
-        const fileInput = document.getElementById("excelFile");
-        const exportButton = document.getElementById("exportButton");
-        const prepareButton = document.getElementById("prepareButton");
-        const resetButton = document.getElementById("resetButton");
-
-        const BATCH_SIZE = 60;
-
-        let currentStudents = [];
-        let currentQueue = [];
-        let currentSummary = {};
-        let preparedThrough = 0;
-
-        fileInput.addEventListener("change", handleFile);
-        exportButton.addEventListener("click", exportReport);
-        prepareButton.addEventListener("click", prepareNextBatch);
-        resetButton.addEventListener("click", resetBatchProgress);
-
-        function normalizeHeader(value) {
-
-            return String(value || "")
-                .toLowerCase()
-                .replace(/[^a-z0-9]/g, "");
-
+  function loadWorkbook(file) {
+    const reader = new FileReader();
+    reader.onload = e => {
+      try {
+        const wb = XLSX.read(e.target.result, {type:"array", cellDates:true});
+        const ws = wb.Sheets[wb.SheetNames[0]];
+        const rows = XLSX.utils.sheet_to_json(ws, {header:1, defval:""});
+        if (rows.length < 2) throw new Error("The first sheet must contain a header row and at least one student.");
+        const headers = rows[0];
+        let rollIdx = headerIndex(headers, ["enrollment","rollnumber","rollno","registration","regno","studentid"]);
+        let dobIdx = headerIndex(headers, ["dateofbirth","dob","birthdate"]);
+        if (rollIdx < 0 || dobIdx < 0) {
+          throw new Error("Could not identify both columns. Use headers such as Enrollment Number and DOB.");
         }
-
-        function formatDOB(value) {
-
-            if (value instanceof Date && !isNaN(value)) {
-
-                return [
-                    String(value.getDate()).padStart(2, "0"),
-                    String(value.getMonth() + 1).padStart(2, "0"),
-                    value.getFullYear()
-                ].join("/");
-
-            }
-
-            if (typeof value === "number") {
-
-                const parsed = XLSX.SSF.parse_date_code(value);
-
-                if (!parsed) return "";
-
-                return [
-                    String(parsed.d).padStart(2, "0"),
-                    String(parsed.m).padStart(2, "0"),
-                    parsed.y
-                ].join("/");
-
-            }
-
-            const dob = String(value || "").trim();
-
-            const match = dob.match(
-                /^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})$/
-            );
-
-            if (!match) return "";
-
-            const day = Number(match[1]);
-            const month = Number(match[2]);
-            const year = Number(match[3]);
-
-            const date = new Date(year, month - 1, day);
-
-            if (
-                date.getFullYear() !== year ||
-                date.getMonth() !== month - 1 ||
-                date.getDate() !== day
-            ) {
-                return "";
-            }
-
-            return [
-                String(day).padStart(2, "0"),
-                String(month).padStart(2, "0"),
-                year
-            ].join("/");
-
-        }
-
-        function resetApplication() {
-
-            currentStudents = [];
-            currentQueue = [];
-            currentSummary = {};
-            preparedThrough = 0;
-
-            document.getElementById("totalStudents").textContent = 0;
-            document.getElementById("validRecords").textContent = 0;
-            document.getElementById("duplicateRecords").textContent = 0;
-            document.getElementById("invalidRecords").textContent = 0;
-            document.getElementById("eligibleRecords").textContent = 0;
-            document.getElementById("batchCount").textContent = 0;
-            document.getElementById("queueCount").textContent = 0;
-
-            document.getElementById("studentTable").innerHTML = "";
-            document.getElementById("queueTable").innerHTML = "";
-
-            document.getElementById("currentBatch").textContent = 0;
-            document.getElementById("preparedCount").textContent = 0;
-            document.getElementById("remainingCount").textContent = 0;
-
-            prepareButton.disabled = true;
-            resetButton.disabled = true;
-            exportButton.disabled = true;
-
-            document.getElementById("batchMessage").textContent =
-                "Upload a file to begin.";
-
-            document.getElementById("exportMessage").textContent =
-                "Upload and process a file to enable export.";
-
-        }
-
-        async function handleFile(event) {
-
-            const file = event.target.files[0];
-
-            if (!file) return;
-
-            resetApplication();
-
-            const message = document.getElementById("message");
-
-            message.textContent = "Reading Excel file...";
-
-            try {
-
-                if (typeof XLSX === "undefined") {
-                    throw new Error("Excel library failed to load.");
-                }
-
-                const buffer = await file.arrayBuffer();
-
-                const workbook = XLSX.read(buffer, {
-                    type: "array",
-                    cellDates: true
-                });
-
-                const sheet = workbook.Sheets[workbook.SheetNames[0]];
-
-                const rows = XLSX.utils.sheet_to_json(sheet, {
-                    header: 1,
-                    defval: ""
-                });
-
-                if (rows.length < 2) {
-                    throw new Error("No student records found.");
-                }
-
-                const headers = rows[0].map(normalizeHeader);
-
-                const rollIndex = headers.findIndex(
-                    h => h.includes("roll")
-                );
-
-                const dobIndex = headers.findIndex(
-                    h => h === "dob" || h.includes("dateofbirth")
-                );
-
-                if (rollIndex === -1 || dobIndex === -1) {
-                    throw new Error(
-                        "Could not find Roll Number and DOB columns."
-                    );
-                }
-
-                const seenRollNumbers = new Set();
-
-                let valid = 0;
-                let duplicates = 0;
-                let invalid = 0;
-
-                const studentTable =
-                    document.getElementById("studentTable");
-
-                rows.slice(1).forEach(row => {
-
-                    const roll = String(
-                        row[rollIndex] ?? ""
-                    ).trim();
-
-                    const rawDOB = row[dobIndex];
-
-                    const dob = formatDOB(rawDOB);
-
-                    if (
-                        !roll &&
-                        String(rawDOB ?? "").trim() === ""
-                    ) {
-                        return;
-                    }
-
-                    let status = "Valid";
-
-                    if (!roll) {
-                        status = "Missing Roll Number";
-                    } else if (
-                        String(rawDOB ?? "").trim() === ""
-                    ) {
-                        status = "Missing DOB";
-                    } else if (!dob) {
-                        status = "Invalid DOB";
-                    } else if (seenRollNumbers.has(roll)) {
-                        status = "Duplicate Roll Number";
-                    }
-
-                    if (roll) {
-                        seenRollNumbers.add(roll);
-                    }
-
-                    if (status === "Valid") {
-                        valid++;
-                    } else if (
-                        status === "Duplicate Roll Number"
-                    ) {
-                        duplicates++;
-                    } else {
-                        invalid++;
-                    }
-
-                    const student = {
-                        roll: roll,
-                        dob: dob,
-                        status: status
-                    };
-
-                    currentStudents.push(student);
-
-                    if (
-                        status === "Valid" ||
-                        status === "Duplicate Roll Number"
-                    ) {
-
-                        currentQueue.push({
-                            roll: roll,
-                            dob: dob,
-                            originalStatus: status,
-                            queueStatus: "Ready",
-                            batch: Math.floor(currentQueue.length / BATCH_SIZE) + 1
-                        });
-
-                    }
-
-                    const tr = document.createElement("tr");
-
-                    [
-                        roll || "—",
-                        dob || "—",
-                        status
-                    ].forEach(value => {
-
-                        const td = document.createElement("td");
-                        td.textContent = value;
-                        tr.appendChild(td);
-
-                    });
-
-                    studentTable.appendChild(tr);
-
-                });
-
-                const eligible = currentQueue.length;
-                const batches = Math.ceil(eligible / BATCH_SIZE);
-
-                currentSummary = {
-                    total: currentStudents.length,
-                    valid: valid,
-                    duplicates: duplicates,
-                    invalid: invalid,
-                    eligible: eligible,
-                    batches: batches
-                };
-
-                renderQueue();
-                updateBatchDisplay();
-
-                document.getElementById("totalStudents").textContent =
-                    currentSummary.total;
-
-                document.getElementById("validRecords").textContent = valid;
-                document.getElementById("duplicateRecords").textContent = duplicates;
-                document.getElementById("invalidRecords").textContent = invalid;
-                document.getElementById("eligibleRecords").textContent = eligible;
-                document.getElementById("batchCount").textContent = batches;
-                document.getElementById("queueCount").textContent = eligible;
-
-                message.textContent =
-                    "Successfully processed: " + file.name;
-
-                exportButton.disabled = false;
-                prepareButton.disabled = eligible === 0;
-                resetButton.disabled = true;
-
-                document.getElementById("exportMessage").textContent =
-                    "Report ready for download.";
-
-                document.getElementById("batchMessage").textContent =
-                    eligible > 0
-                        ? "Ready to prepare the first batch."
-                        : "No eligible students found.";
-
-            } catch (error) {
-
-                resetApplication();
-
-                message.textContent = "Error: " + error.message;
-
-            }
-
-        }
-
-        function renderQueue() {
-
-            const queueTable =
-                document.getElementById("queueTable");
-
-            queueTable.innerHTML = "";
-
-            currentQueue.forEach(student => {
-
-                const tr = document.createElement("tr");
-
-                [
-                    student.roll,
-                    student.dob,
-                    student.originalStatus,
-                    student.queueStatus,
-                    student.batch
-                ].forEach(value => {
-
-                    const td = document.createElement("td");
-                    td.textContent = value;
-                    tr.appendChild(td);
-
-                });
-
-                queueTable.appendChild(tr);
-
-            });
-
-        }
-
-        function updateBatchDisplay() {
-
-            const total = currentQueue.length;
-            const totalBatches = Math.ceil(total / BATCH_SIZE);
-            const prepared = preparedThrough;
-            const remaining = total - prepared;
-
-            const nextBatch = Math.min(
-                Math.floor(prepared / BATCH_SIZE) + 1,
-                totalBatches
-            );
-
-            document.getElementById("currentBatch").textContent =
-                remaining === 0 ? "All prepared" : nextBatch + " / " + totalBatches;
-
-            document.getElementById("preparedCount").textContent = prepared;
-            document.getElementById("remainingCount").textContent = remaining;
-
-            prepareButton.disabled = remaining === 0;
-            resetButton.disabled = prepared === 0;
-
-        }
-
-        function prepareNextBatch() {
-
-            if (preparedThrough >= currentQueue.length) {
-                return;
-            }
-
-            const start = preparedThrough;
-
-            const end = Math.min(
-                start + BATCH_SIZE,
-                currentQueue.length
-            );
-
-            for (let i = start; i < end; i++) {
-                currentQueue[i].queueStatus = "Prepared";
-            }
-
-            preparedThrough = end;
-
-            renderQueue();
-            updateBatchDisplay();
-
-            const batchNumber = Math.ceil(end / BATCH_SIZE);
-
-            document.getElementById("batchMessage").textContent =
-                "Batch " + batchNumber + " prepared. " +
-                (end - start) + " students included.";
-
-            document.getElementById("exportMessage").textContent =
-                "Report updated. Download again to include current batch statuses.";
-
-        }
-
-        function resetBatchProgress() {
-
-            const confirmed = confirm(
-                "Reset all prepared batches to Ready?"
-            );
-
-            if (!confirmed) return;
-
-            currentQueue.forEach(student => {
-                student.queueStatus = "Ready";
-            });
-
-            preparedThrough = 0;
-
-            renderQueue();
-            updateBatchDisplay();
-
-            document.getElementById("batchMessage").textContent =
-                "Batch progress has been reset.";
-
-        }
-
-        function exportReport() {
-
-            if (!currentStudents.length) {
-                alert("No student data available.");
-                return;
-            }
-
-            try {
-
-                const workbook = XLSX.utils.book_new();
-
-                const summaryData = [
-                    ["IOQM Bulk Result Checker Report"],
-                    ["Generated On", new Date().toLocaleString()],
-                    [],
-                    ["Metric", "Count"],
-                    ["Total Students", currentSummary.total],
-                    ["Valid Records", currentSummary.valid],
-                    ["Duplicate Records", currentSummary.duplicates],
-                    ["Invalid Records", currentSummary.invalid],
-                    ["Eligible for Checking", currentSummary.eligible],
-                    ["Total Batches", currentSummary.batches],
-                    ["Prepared Students", preparedThrough],
-                    ["Remaining Students", currentQueue.length - preparedThrough]
-                ];
-
-                XLSX.utils.book_append_sheet(
-                    workbook,
-                    XLSX.utils.aoa_to_sheet(summaryData),
-                    "Summary"
-                );
-
-                const studentData = [
-                    ["Roll Number", "DOB", "Validation Status"]
-                ];
-
-                currentStudents.forEach(student => {
-
-                    studentData.push([
-                        student.roll,
-                        student.dob,
-                        student.status
-                    ]);
-
-                });
-
-                XLSX.utils.book_append_sheet(
-                    workbook,
-                    XLSX.utils.aoa_to_sheet(studentData),
-                    "Student Records"
-                );
-
-                const queueData = [
-                    [
-                        "Roll Number",
-                        "DOB",
-                        "Original Status",
-                        "Queue Status",
-                        "Batch"
-                    ]
-                ];
-
-                currentQueue.forEach(student => {
-
-                    queueData.push([
-                        student.roll,
-                        student.dob,
-                        student.originalStatus,
-                        student.queueStatus,
-                        student.batch
-                    ]);
-
-                });
-
-                XLSX.utils.book_append_sheet(
-                    workbook,
-                    XLSX.utils.aoa_to_sheet(queueData),
-                    "Processing Queue"
-                );
-
-                XLSX.writeFile(
-                    workbook,
-                    "IOQM_Bulk_Result_Report.xlsx"
-                );
-
-                document.getElementById("exportMessage").textContent =
-                    "Excel report generated successfully.";
-
-            } catch (error) {
-
-                document.getElementById("exportMessage").textContent =
-                    "Export error: " + error.message;
-
-            }
-
-        }
-
-    </script>
-
+        students = [];
+        const seen = new Set();
+        rows.slice(1).forEach((row, index) => {
+          const roll = String(row[rollIdx] ?? "").trim();
+          const dob = normalizeDob(row[dobIdx]);
+          if (!roll && !dob) return;
+          const duplicate = roll && seen.has(roll);
+          if (roll) seen.add(roll);
+          students.push({
+            rowNumber:index+2, roll, dob,
+            localStatus: validDob(dob) ? "Valid DOB format" : "Invalid DOB",
+            duplicate:!!duplicate,
+            portalStatus:"Not checked",
+            batch:0,
+            queueStatus:"Ready"
+          });
+        });
+        queue = students.filter(s => s.roll && s.localStatus==="Valid DOB format");
+        queue.forEach((s,i) => { s.batch=Math.floor(i/BATCH_SIZE)+1; });
+        preparedThrough = 0;
+        $("uploadMessage").textContent = `Loaded ${students.length} student records. ${queue.length} have a locally valid DOB format and are in the verification queue.`;
+        render();
+      } catch(err) {
+        $("uploadMessage").textContent = "Error: " + err.message;
+      }
+    };
+    reader.readAsArrayBuffer(file);
+  }
+
+  function setPortalStatus(index, value) {
+    const s = queue[index];
+    if (!s) return;
+    s.portalStatus = value;
+    render();
+  }
+
+  function prepareNextBatch() {
+    const maxBatch = Math.max(0, ...queue.map(s=>s.batch));
+    if (preparedThrough >= maxBatch) return;
+    preparedThrough++;
+    queue.forEach(s => { if (s.batch <= preparedThrough) s.queueStatus="Prepared"; });
+    render();
+  }
+
+  function resetProgress() {
+    if (!confirm("Reset all batch preparation progress? Existing portal verification results will be kept.")) return;
+    preparedThrough=0;
+    queue.forEach(s=>s.queueStatus="Ready");
+    render();
+  }
+
+  function render() {
+    const total=students.length;
+    const localValid=students.filter(s=>s.localStatus==="Valid DOB format").length;
+    const localInvalid=total-localValid;
+    const verifiedValid=students.filter(s=>s.portalStatus==="Valid").length;
+    const verifiedInvalid=students.filter(s=>s.portalStatus==="Invalid").length;
+    const pending=queue.filter(s=>s.portalStatus==="Not checked").length;
+    $("totalCount").textContent=total;
+    $("localValidCount").textContent=localValid;
+    $("localInvalidCount").textContent=localInvalid;
+    $("verifiedValidCount").textContent=verifiedValid;
+    $("verifiedInvalidCount").textContent=verifiedInvalid;
+    $("pendingCount").textContent=pending;
+    const maxBatch=Math.max(0,...queue.map(s=>s.batch));
+    $("batchInfo").textContent=queue.length
+      ? `Batch size: ${BATCH_SIZE} | Total batches: ${maxBatch} | Prepared through batch: ${preparedThrough} | Remaining batches: ${Math.max(0,maxBatch-preparedThrough)}`
+      : "No eligible records in the verification queue.";
+    $("prepareBtn").disabled=!queue.length || preparedThrough>=maxBatch;
+    $("resetBtn").disabled=!queue.length || preparedThrough===0;
+    $("exportBtn").disabled=!students.length;
+
+    $("queueBody").innerHTML=queue.length ? queue.map((s,i)=>`
+      <tr>
+        <td>${i+1}</td><td>${esc(s.roll)}</td><td>${esc(s.dob)}</td>
+        <td>${s.batch}</td><td>${esc(s.queueStatus)}</td>
+        <td><select aria-label="Portal result for ${esc(s.roll)}" onchange="window.setPortalStatus(${i},this.value)">
+          <option value="Not checked" ${s.portalStatus==="Not checked"?"selected":""}>Not checked</option>
+          <option value="Valid" ${s.portalStatus==="Valid"?"selected":""}>Valid</option>
+          <option value="Invalid" ${s.portalStatus==="Invalid"?"selected":""}>Invalid</option>
+        </select></td>
+      </tr>`).join("") : `<tr><td colspan="6">No eligible records.</td></tr>`;
+
+    $("recordsBody").innerHTML=students.length ? students.map((s,i)=>`
+      <tr><td>${i+1}</td><td>${esc(s.roll)}</td><td>${esc(s.dob)}</td>
+      <td>${esc(s.localStatus)}${s.duplicate?" (Repeated enrollment number)":""}</td>
+      <td class="${s.portalStatus==="Valid"?"status-valid":s.portalStatus==="Invalid"?"status-invalid":"status-pending"}">${esc(s.portalStatus)}</td></tr>`).join("") : `<tr><td colspan="5">No records loaded.</td></tr>`;
+  }
+
+  function exportExcel() {
+    const summary = [
+      ["IOQM Student Checker - Summary"],
+      ["Total records",students.length],
+      ["Locally valid DOB format",students.filter(s=>s.localStatus==="Valid DOB format").length],
+      ["Invalid DOB format",students.filter(s=>s.localStatus==="Invalid DOB").length],
+      ["Portal verified valid",students.filter(s=>s.portalStatus==="Valid").length],
+      ["Portal verified invalid",students.filter(s=>s.portalStatus==="Invalid").length],
+      ["Not checked",students.filter(s=>s.portalStatus==="Not checked").length],
+      ["Batch size",BATCH_SIZE],
+      ["Prepared through batch",preparedThrough]
+    ];
+    const records=[["Enrollment / Roll Number","DOB","Local DOB Check","Repeated Enrollment Number","Portal Verification"]];
+    students.forEach(s=>records.push([s.roll,s.dob,s.localStatus,s.duplicate?"Yes":"No",s.portalStatus]));
+    const queueRows=[["Enrollment / Roll Number","DOB","Batch","Queue Status","Portal Verification"]];
+    queue.forEach(s=>queueRows.push([s.roll,s.dob,s.batch,s.queueStatus,s.portalStatus]));
+    const wb=XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(summary),"Summary");
+    XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(records),"Student Records");
+    XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(queueRows),"Verification Queue");
+    XLSX.writeFile(wb,"IOQM_Verification_Results.xlsx");
+  }
+
+  $("fileInput").addEventListener("change",e=>{
+    if(e.target.files && e.target.files[0]) loadWorkbook(e.target.files[0]);
+  });
+  $("prepareBtn").addEventListener("click",prepareNextBatch);
+  $("resetBtn").addEventListener("click",resetProgress);
+  $("exportBtn").addEventListener("click",exportExcel);
+  window.setPortalStatus=setPortalStatus;
+})();
+</script>
 </body>
 </html>
