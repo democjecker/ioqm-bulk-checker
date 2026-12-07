@@ -26,12 +26,11 @@
     <hr>
 
     <h3>Batch Statistics</h3>
-
     <p>Total Students: <span id="totalStudents">0</span></p>
     <p>Valid Records: <span id="validRecords">0</span></p>
+    <p>Duplicate Records: <span id="duplicateRecords">0</span></p>
     <p>Invalid Records: <span id="invalidRecords">0</span></p>
-    <p>Estimated Batches (60 per batch): <span id="batchCount">0</span></p>
-
+    <p>Eligible for Checking: <span id="eligibleRecords">0</span></p>
     <hr>
 
     <h3>Student Records</h3>
@@ -160,6 +159,7 @@
 
                 let total = 0;
                 let valid = 0;
+                let duplicates = 0;
                 let invalid = 0;
 
                 rows.slice(1).forEach(row => {
@@ -172,29 +172,28 @@
                     total++;
 
                     let status = "Valid";
-                    if (!roll) {
-                        status = "Missing Roll Number";
-                    } else if (!row[dobIndex]) {
-                        status = "Missing DOB"
-                    } else if (!dob) {
-                        status = "Invalid DOB"
-                    } else if (seenRollNumbers.has(roll)) {
-                        status = "Duplicate Roll Number";
+
+if (!roll) {
+    status = "Missing Roll Number";
+} else if (!row[dobIndex]) {
+    status = "Missing DOB";
+} else if (!dob) {
+    status = "Invalid DOB";
+} else if (seenRollNumbers.has(roll)) {
+    status = "Duplicate Roll Number";
 }
-                    if (roll) {
+
+if (roll) {
     seenRollNumbers.add(roll);
 }
 
-                    if (roll) {
-                        seenRollNumbers.add(roll);
-                    }
-                    if (status === "Valid" || status === "Duplicate Roll Number") {
-                        valid++;
-                    } else {
-                        invalid++;
+if (status === "Valid") {
+    valid++;
+} else if (status === "Duplicate Roll Number") {
+    duplicates++;
+} else {
+    invalid++;
 }
-
-                    const tr = document.createElement("tr");
 
                     [roll || "—", dob || "—", status].forEach(value => {
                         const td = document.createElement("td");
@@ -204,12 +203,17 @@
 
                     table.appendChild(tr);
                 });
+                const eligible = valid + duplicates;
 
-                document.getElementById("totalStudents").textContent = total;
-                document.getElementById("validRecords").textContent = valid;
-                document.getElementById("invalidRecords").textContent = invalid;
-                document.getElementById("batchCount").textContent =
-                    Math.ceil(valid / 60);
+document.getElementById("totalStudents").textContent = total;
+document.getElementById("validRecords").textContent = valid;
+document.getElementById("duplicateRecords").textContent = duplicates;
+document.getElementById("invalidRecords").textContent = invalid;
+document.getElementById("eligibleRecords").textContent = eligible;
+document.getElementById("batchCount").textContent =
+    Math.ceil(eligible / 60);
+
+                
 
                 message.textContent =
                     "File processed successfully: " + file.name;
