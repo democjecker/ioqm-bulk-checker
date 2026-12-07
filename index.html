@@ -46,6 +46,24 @@
 
         <tbody id="studentTable"></tbody>
     </table>
+    
+<hr>
+
+<h3>Processing Queue</h3>
+
+<p>Eligible Students: <span id="queueCount">0</span></p>
+
+<table border="1" cellpadding="8">
+    <thead>
+        <tr>
+            <th>Roll Number</th>
+            <th>DOB</th>
+            <th>Queue Status</th>
+        </tr>
+    </thead>
+    <tbody id="queueTable"></tbody>
+</table>
+
 
     <script>
         const fileInput = document.getElementById("excelFile");
@@ -161,6 +179,7 @@
                 let valid = 0;
                 let duplicates = 0;
                 let invalid = 0;
+                const processingQueue = [];
 
                 rows.slice(1).forEach(row => {
 
@@ -194,6 +213,17 @@ if (status === "Valid") {
 } else {
     invalid++;
 }
+                    if (
+    status === "Valid" ||
+    status === "Duplicate Roll Number"
+) {
+    processingQueue.push({
+        roll: roll,
+        dob: dob,
+        originalStatus: status,
+        queueStatus: "Ready"
+    });
+}
 
                     [roll || "—", dob || "—", status].forEach(value => {
                         const td = document.createElement("td");
@@ -203,6 +233,32 @@ if (status === "Valid") {
 
                     table.appendChild(tr);
                 });
+                const queueTable = document.getElementById("queueTable");
+
+queueTable.innerHTML = "";
+
+processingQueue.forEach(student => {
+
+    const tr = document.createElement("tr");
+
+    [
+        student.roll,
+        student.dob,
+        student.queueStatus
+    ].forEach(value => {
+
+        const td = document.createElement("td");
+        td.textContent = value;
+        tr.appendChild(td);
+
+    });
+
+    queueTable.appendChild(tr);
+
+});
+
+document.getElementById("queueCount").textContent =
+    processingQueue.length;
                 const eligible = valid + duplicates;
 
 document.getElementById("totalStudents").textContent = total;
