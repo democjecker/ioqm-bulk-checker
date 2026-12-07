@@ -17,9 +17,7 @@
     <hr>
 
     <h3>Upload Student Excel File</h3>
-
     <input type="file" id="excelFile" accept=".xlsx,.xls,.csv">
-
     <p id="message">No file uploaded yet.</p>
 
     <hr>
@@ -31,7 +29,7 @@
     <p>Duplicate Records: <span id="duplicateRecords">0</span></p>
     <p>Invalid Records: <span id="invalidRecords">0</span></p>
     <p>Eligible for Checking: <span id="eligibleRecords">0</span></p>
-    <p>Estimated Batches: <span id="batchCount">0</span></p>
+    <p>Total Batches: <span id="batchCount">0</span></p>
 
     <hr>
 
@@ -59,11 +57,31 @@
             <tr>
                 <th>Roll Number</th>
                 <th>DOB</th>
+                <th>Original Status</th>
                 <th>Queue Status</th>
+                <th>Batch</th>
             </tr>
         </thead>
         <tbody id="queueTable"></tbody>
     </table>
+
+    <hr>
+
+    <h3>Batch Controls</h3>
+
+    <p>Current Batch: <span id="currentBatch">0</span></p>
+    <p>Prepared Students: <span id="preparedCount">0</span></p>
+    <p>Remaining Students: <span id="remainingCount">0</span></p>
+
+    <button id="prepareButton" disabled>
+        Prepare Next Batch
+    </button>
+
+    <button id="resetButton" disabled>
+        Reset Batch Progress
+    </button>
+
+    <p id="batchMessage">Upload a file to begin.</p>
 
     <hr>
 
@@ -79,13 +97,20 @@
 
         const fileInput = document.getElementById("excelFile");
         const exportButton = document.getElementById("exportButton");
+        const prepareButton = document.getElementById("prepareButton");
+        const resetButton = document.getElementById("resetButton");
+
+        const BATCH_SIZE = 60;
 
         let currentStudents = [];
         let currentQueue = [];
         let currentSummary = {};
+        let preparedThrough = 0;
 
         fileInput.addEventListener("change", handleFile);
         exportButton.addEventListener("click", exportReport);
+        prepareButton.addEventListener("click", prepareNextBatch);
+        resetButton.addEventListener("click", resetBatchProgress);
 
         function normalizeHeader(value) {
 
@@ -156,6 +181,7 @@
             currentStudents = [];
             currentQueue = [];
             currentSummary = {};
+            preparedThrough = 0;
 
             document.getElementById("totalStudents").textContent = 0;
             document.getElementById("validRecords").textContent = 0;
@@ -168,7 +194,16 @@
             document.getElementById("studentTable").innerHTML = "";
             document.getElementById("queueTable").innerHTML = "";
 
+            document.getElementById("currentBatch").textContent = 0;
+            document.getElementById("preparedCount").textContent = 0;
+            document.getElementById("remainingCount").textContent = 0;
+
+            prepareButton.disabled = true;
+            resetButton.disabled = true;
             exportButton.disabled = true;
+
+            document.getElementById("batchMessage").textContent =
+                "Upload a file to begin.";
 
             document.getElementById("exportMessage").textContent =
                 "Upload and process a file to enable export.";
@@ -229,7 +264,6 @@
 
                 const seenRollNumbers = new Set();
 
-                let total = 0;
                 let valid = 0;
                 let duplicates = 0;
                 let invalid = 0;
@@ -254,28 +288,18 @@
                         return;
                     }
 
-                    total++;
-
                     let status = "Valid";
 
                     if (!roll) {
-
                         status = "Missing Roll Number";
-
                     } else if (
                         String(rawDOB ?? "").trim() === ""
                     ) {
-
                         status = "Missing DOB";
-
                     } else if (!dob) {
-
                         status = "Invalid DOB";
-
                     } else if (seenRollNumbers.has(roll)) {
-
                         status = "Duplicate Roll Number";
-
                     }
 
                     if (roll) {
@@ -309,7 +333,8 @@
                             roll: roll,
                             dob: dob,
                             originalStatus: status,
-                            queueStatus: "Ready"
+                            queueStatus: "Ready",
+                            batch: Math.floor(currentQueue.length / BATCH_SIZE) + 1
                         });
 
                     }
@@ -332,58 +357,45 @@
 
                 });
 
-                const eligible = valid + duplicates;
-
-                const queueTable =
-                    document.getElementById("queueTable");
-
-                currentQueue.forEach(student => {
-
-                    const tr = document.createElement("tr");
-
-                    [
-                        student.roll,
-                        student.dob,
-                        student.queueStatus
-                    ].forEach(value => {
-
-                        const td = document.createElement("td");
-                        td.textContent = value;
-                        tr.appendChild(td);
-
-                    });
-
-                    queueTable.appendChild(tr);
-
-                });
+                const eligible = currentQueue.length;
+                const batches = Math.ceil(eligible / BATCH_SIZE);
 
                 currentSummary = {
-                    total: total,
+                    total: currentStudents.length,
                     valid: valid,
                     duplicates: duplicates,
                     invalid: invalid,
                     eligible: eligible,
-                    batches: Math.ceil(eligible / 60)
+                    batches: batches
                 };
 
-                document.getElementById("totalStudents").textContent = total;
+                renderQueue();
+                updateBatchDisplay();
+
+                document.getElementById("totalStudents").textContent =
+                    currentSummary.total;
+
                 document.getElementById("validRecords").textContent = valid;
                 document.getElementById("duplicateRecords").textContent = duplicates;
                 document.getElementById("invalidRecords").textContent = invalid;
                 document.getElementById("eligibleRecords").textContent = eligible;
-                document.getElementById("batchCount").textContent =
-                    Math.ceil(eligible / 60);
-
-                document.getElementById("queueCount").textContent =
-                    currentQueue.length;
+                document.getElementById("batchCount").textContent = batches;
+                document.getElementById("queueCount").textContent = eligible;
 
                 message.textContent =
                     "Successfully processed: " + file.name;
 
                 exportButton.disabled = false;
+                prepareButton.disabled = eligible === 0;
+                resetButton.disabled = true;
 
                 document.getElementById("exportMessage").textContent =
                     "Report ready for download.";
+
+                document.getElementById("batchMessage").textContent =
+                    eligible > 0
+                        ? "Ready to prepare the first batch."
+                        : "No eligible students found.";
 
             } catch (error) {
 
@@ -395,18 +407,125 @@
 
         }
 
+        function renderQueue() {
+
+            const queueTable =
+                document.getElementById("queueTable");
+
+            queueTable.innerHTML = "";
+
+            currentQueue.forEach(student => {
+
+                const tr = document.createElement("tr");
+
+                [
+                    student.roll,
+                    student.dob,
+                    student.originalStatus,
+                    student.queueStatus,
+                    student.batch
+                ].forEach(value => {
+
+                    const td = document.createElement("td");
+                    td.textContent = value;
+                    tr.appendChild(td);
+
+                });
+
+                queueTable.appendChild(tr);
+
+            });
+
+        }
+
+        function updateBatchDisplay() {
+
+            const total = currentQueue.length;
+            const totalBatches = Math.ceil(total / BATCH_SIZE);
+            const prepared = preparedThrough;
+            const remaining = total - prepared;
+
+            const nextBatch = Math.min(
+                Math.floor(prepared / BATCH_SIZE) + 1,
+                totalBatches
+            );
+
+            document.getElementById("currentBatch").textContent =
+                remaining === 0 ? "All prepared" : nextBatch + " / " + totalBatches;
+
+            document.getElementById("preparedCount").textContent = prepared;
+            document.getElementById("remainingCount").textContent = remaining;
+
+            prepareButton.disabled = remaining === 0;
+            resetButton.disabled = prepared === 0;
+
+        }
+
+        function prepareNextBatch() {
+
+            if (preparedThrough >= currentQueue.length) {
+                return;
+            }
+
+            const start = preparedThrough;
+
+            const end = Math.min(
+                start + BATCH_SIZE,
+                currentQueue.length
+            );
+
+            for (let i = start; i < end; i++) {
+                currentQueue[i].queueStatus = "Prepared";
+            }
+
+            preparedThrough = end;
+
+            renderQueue();
+            updateBatchDisplay();
+
+            const batchNumber = Math.ceil(end / BATCH_SIZE);
+
+            document.getElementById("batchMessage").textContent =
+                "Batch " + batchNumber + " prepared. " +
+                (end - start) + " students included.";
+
+            document.getElementById("exportMessage").textContent =
+                "Report updated. Download again to include current batch statuses.";
+
+        }
+
+        function resetBatchProgress() {
+
+            const confirmed = confirm(
+                "Reset all prepared batches to Ready?"
+            );
+
+            if (!confirmed) return;
+
+            currentQueue.forEach(student => {
+                student.queueStatus = "Ready";
+            });
+
+            preparedThrough = 0;
+
+            renderQueue();
+            updateBatchDisplay();
+
+            document.getElementById("batchMessage").textContent =
+                "Batch progress has been reset.";
+
+        }
+
         function exportReport() {
 
             if (!currentStudents.length) {
-                alert("No student data available to export.");
+                alert("No student data available.");
                 return;
             }
 
             try {
 
                 const workbook = XLSX.utils.book_new();
-
-                // Sheet 1: Summary
 
                 const summaryData = [
                     ["IOQM Bulk Result Checker Report"],
@@ -418,19 +537,16 @@
                     ["Duplicate Records", currentSummary.duplicates],
                     ["Invalid Records", currentSummary.invalid],
                     ["Eligible for Checking", currentSummary.eligible],
-                    ["Estimated Batches", currentSummary.batches]
+                    ["Total Batches", currentSummary.batches],
+                    ["Prepared Students", preparedThrough],
+                    ["Remaining Students", currentQueue.length - preparedThrough]
                 ];
-
-                const summarySheet =
-                    XLSX.utils.aoa_to_sheet(summaryData);
 
                 XLSX.utils.book_append_sheet(
                     workbook,
-                    summarySheet,
+                    XLSX.utils.aoa_to_sheet(summaryData),
                     "Summary"
                 );
-
-                // Sheet 2: Student Records
 
                 const studentData = [
                     ["Roll Number", "DOB", "Validation Status"]
@@ -446,23 +562,19 @@
 
                 });
 
-                const studentSheet =
-                    XLSX.utils.aoa_to_sheet(studentData);
-
                 XLSX.utils.book_append_sheet(
                     workbook,
-                    studentSheet,
+                    XLSX.utils.aoa_to_sheet(studentData),
                     "Student Records"
                 );
-
-                // Sheet 3: Processing Queue
 
                 const queueData = [
                     [
                         "Roll Number",
                         "DOB",
                         "Original Status",
-                        "Queue Status"
+                        "Queue Status",
+                        "Batch"
                     ]
                 ];
 
@@ -472,17 +584,15 @@
                         student.roll,
                         student.dob,
                         student.originalStatus,
-                        student.queueStatus
+                        student.queueStatus,
+                        student.batch
                     ]);
 
                 });
 
-                const queueSheet =
-                    XLSX.utils.aoa_to_sheet(queueData);
-
                 XLSX.utils.book_append_sheet(
                     workbook,
-                    queueSheet,
+                    XLSX.utils.aoa_to_sheet(queueData),
                     "Processing Queue"
                 );
 
