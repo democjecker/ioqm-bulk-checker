@@ -172,22 +172,27 @@
                     total++;
 
                     let status = "Valid";
-
-                    if (!roll || !dob) {
-                        status = "Invalid data";
+                    if (!roll) {
+                        status = "Missing Roll Number";
+                    } else if (!row[dobIndex]) {
+                        status = "Missing DOB"
+                    } else if (!dob) {
+                        status = "Invalid DOB"
                     } else if (seenRollNumbers.has(roll)) {
-                        status = "Duplicate roll number";
-                    }
+                        status = "Duplicate Roll Number";
+}
+                    if (roll) {
+    seenRollNumbers.add(roll);
+}
 
                     if (roll) {
                         seenRollNumbers.add(roll);
                     }
-
-                    if (status === "Valid") {
+                    if (status === "Valid" || status === "Duplicate Roll Number") {
                         valid++;
                     } else {
                         invalid++;
-                    }
+}
 
                     const tr = document.createElement("tr");
 
