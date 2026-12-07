@@ -4,9 +4,9 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
     <title>IOQM Bulk Result Checker</title>
 
-    <!-- Excel reading library -->
     <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 </head>
 
@@ -26,11 +26,14 @@
     <hr>
 
     <h3>Batch Statistics</h3>
+
     <p>Total Students: <span id="totalStudents">0</span></p>
     <p>Valid Records: <span id="validRecords">0</span></p>
     <p>Duplicate Records: <span id="duplicateRecords">0</span></p>
     <p>Invalid Records: <span id="invalidRecords">0</span></p>
     <p>Eligible for Checking: <span id="eligibleRecords">0</span></p>
+    <p>Estimated Batches: <span id="batchCount">0</span></p>
+
     <hr>
 
     <h3>Student Records</h3>
@@ -46,47 +49,53 @@
 
         <tbody id="studentTable"></tbody>
     </table>
-    
-<hr>
 
-<h3>Processing Queue</h3>
+    <hr>
 
-<p>Eligible Students: <span id="queueCount">0</span></p>
+    <h3>Processing Queue</h3>
 
-<table border="1" cellpadding="8">
-    <thead>
-        <tr>
-            <th>Roll Number</th>
-            <th>DOB</th>
-            <th>Queue Status</th>
-        </tr>
-    </thead>
-    <tbody id="queueTable"></tbody>
-</table>
+    <p>Eligible Students: <span id="queueCount">0</span></p>
 
+    <table border="1" cellpadding="8">
+        <thead>
+            <tr>
+                <th>Roll Number</th>
+                <th>DOB</th>
+                <th>Queue Status</th>
+            </tr>
+        </thead>
+
+        <tbody id="queueTable"></tbody>
+    </table>
 
     <script>
+
         const fileInput = document.getElementById("excelFile");
 
         fileInput.addEventListener("change", handleFile);
 
         function normalizeHeader(value) {
+
             return String(value || "")
                 .toLowerCase()
                 .replace(/[^a-z0-9]/g, "");
+
         }
 
         function formatDOB(value) {
 
             if (value instanceof Date && !isNaN(value)) {
+
                 return [
                     String(value.getDate()).padStart(2, "0"),
                     String(value.getMonth() + 1).padStart(2, "0"),
                     value.getFullYear()
                 ].join("/");
+
             }
 
             if (typeof value === "number") {
+
                 const parsed = XLSX.SSF.parse_date_code(value);
 
                 if (!parsed) return "";
@@ -96,11 +105,14 @@
                     String(parsed.m).padStart(2, "0"),
                     parsed.y
                 ].join("/");
+
             }
 
             const dob = String(value || "").trim();
 
-            const match = dob.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})$/);
+            const match = dob.match(
+                /^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})$/
+            );
 
             if (!match) return "";
 
@@ -123,6 +135,22 @@
                 String(month).padStart(2, "0"),
                 year
             ].join("/");
+
+        }
+
+        function resetStatistics() {
+
+            document.getElementById("totalStudents").textContent = 0;
+            document.getElementById("validRecords").textContent = 0;
+            document.getElementById("duplicateRecords").textContent = 0;
+            document.getElementById("invalidRecords").textContent = 0;
+            document.getElementById("eligibleRecords").textContent = 0;
+            document.getElementById("batchCount").textContent = 0;
+            document.getElementById("queueCount").textContent = 0;
+
+            document.getElementById("studentTable").innerHTML = "";
+            document.getElementById("queueTable").innerHTML = "";
+
         }
 
         async function handleFile(event) {
@@ -132,12 +160,16 @@
             if (!file) return;
 
             const message = document.getElementById("message");
-            const table = document.getElementById("studentTable");
+
+            resetStatistics();
 
             message.textContent = "Reading Excel file...";
-            table.innerHTML = "";
 
             try {
+
+                if (typeof XLSX === "undefined") {
+                    throw new Error("Excel library failed to load. Check your internet connection.");
+                }
 
                 const buffer = await file.arrayBuffer();
 
@@ -154,7 +186,7 @@
                 });
 
                 if (rows.length < 2) {
-                    throw new Error("The Excel file has no student records.");
+                    throw new Error("No student records found.");
                 }
 
                 const headers = rows[0].map(normalizeHeader);
@@ -169,122 +201,174 @@
 
                 if (rollIndex === -1 || dobIndex === -1) {
                     throw new Error(
-                        "Could not identify Roll Number and DOB columns. Please use headers such as Roll Number and DOB."
+                        "Could not find Roll Number and DOB columns."
                     );
                 }
 
                 const seenRollNumbers = new Set();
 
+                const processingQueue = [];
+
                 let total = 0;
                 let valid = 0;
                 let duplicates = 0;
                 let invalid = 0;
-                const processingQueue = [];
+
+                const studentTable = document.getElementById("studentTable");
 
                 rows.slice(1).forEach(row => {
 
-                    const roll = String(row[rollIndex] ?? "").trim();
-                    const dob = formatDOB(row[dobIndex]);
+                    const roll = String(
+                        row[rollIndex] ?? ""
+                    ).trim();
 
-                    if (!roll && !row[dobIndex]) return;
+                    const rawDOB = row[dobIndex];
+
+                    const dob = formatDOB(rawDOB);
+
+                    if (!roll && String(rawDOB ?? "").trim() === "") {
+                        return;
+                    }
 
                     total++;
 
                     let status = "Valid";
 
-if (!roll) {
-    status = "Missing Roll Number";
-} else if (!row[dobIndex]) {
-    status = "Missing DOB";
-} else if (!dob) {
-    status = "Invalid DOB";
-} else if (seenRollNumbers.has(roll)) {
-    status = "Duplicate Roll Number";
-}
+                    if (!roll) {
 
-if (roll) {
-    seenRollNumbers.add(roll);
-}
+                        status = "Missing Roll Number";
 
-if (status === "Valid") {
-    valid++;
-} else if (status === "Duplicate Roll Number") {
-    duplicates++;
-} else {
-    invalid++;
-}
+                    } else if (String(rawDOB ?? "").trim() === "") {
+
+                        status = "Missing DOB";
+
+                    } else if (!dob) {
+
+                        status = "Invalid DOB";
+
+                    } else if (seenRollNumbers.has(roll)) {
+
+                        status = "Duplicate Roll Number";
+
+                    }
+
+                    if (roll) {
+                        seenRollNumbers.add(roll);
+                    }
+
+                    if (status === "Valid") {
+
+                        valid++;
+
+                    } else if (status === "Duplicate Roll Number") {
+
+                        duplicates++;
+
+                    } else {
+
+                        invalid++;
+
+                    }
+
+                    // Add eligible records to processing queue
+
                     if (
-    status === "Valid" ||
-    status === "Duplicate Roll Number"
-) {
-    processingQueue.push({
-        roll: roll,
-        dob: dob,
-        originalStatus: status,
-        queueStatus: "Ready"
-    });
-}
+                        status === "Valid" ||
+                        status === "Duplicate Roll Number"
+                    ) {
 
-                    [roll || "—", dob || "—", status].forEach(value => {
+                        processingQueue.push({
+
+                            roll: roll,
+                            dob: dob,
+                            originalStatus: status,
+                            queueStatus: "Ready"
+
+                        });
+
+                    }
+
+                    // Create student table row
+
+                    const tr = document.createElement("tr");
+
+                    [
+                        roll || "—",
+                        dob || "—",
+                        status
+                    ].forEach(value => {
+
                         const td = document.createElement("td");
+
                         td.textContent = value;
+
                         tr.appendChild(td);
+
                     });
 
-                    table.appendChild(tr);
+                    studentTable.appendChild(tr);
+
                 });
+
+                // Display processing queue
+
                 const queueTable = document.getElementById("queueTable");
 
-queueTable.innerHTML = "";
+                processingQueue.forEach(student => {
 
-processingQueue.forEach(student => {
+                    const tr = document.createElement("tr");
 
-    const tr = document.createElement("tr");
+                    [
+                        student.roll,
+                        student.dob,
+                        student.queueStatus
+                    ].forEach(value => {
 
-    [
-        student.roll,
-        student.dob,
-        student.queueStatus
-    ].forEach(value => {
+                        const td = document.createElement("td");
 
-        const td = document.createElement("td");
-        td.textContent = value;
-        tr.appendChild(td);
+                        td.textContent = value;
 
-    });
+                        tr.appendChild(td);
 
-    queueTable.appendChild(tr);
+                    });
 
-});
+                    queueTable.appendChild(tr);
 
-document.getElementById("queueCount").textContent =
-    processingQueue.length;
+                });
+
+                // Calculate statistics
+
                 const eligible = valid + duplicates;
 
-document.getElementById("totalStudents").textContent = total;
-document.getElementById("validRecords").textContent = valid;
-document.getElementById("duplicateRecords").textContent = duplicates;
-document.getElementById("invalidRecords").textContent = invalid;
-document.getElementById("eligibleRecords").textContent = eligible;
-document.getElementById("batchCount").textContent =
-    Math.ceil(eligible / 60);
+                document.getElementById("totalStudents").textContent = total;
 
-                
+                document.getElementById("validRecords").textContent = valid;
+
+                document.getElementById("duplicateRecords").textContent = duplicates;
+
+                document.getElementById("invalidRecords").textContent = invalid;
+
+                document.getElementById("eligibleRecords").textContent = eligible;
+
+                document.getElementById("queueCount").textContent =
+                    processingQueue.length;
+
+                document.getElementById("batchCount").textContent =
+                    Math.ceil(eligible / 60);
 
                 message.textContent =
-                    "File processed successfully: " + file.name;
+                    "Successfully processed: " + file.name;
 
             } catch (error) {
 
+                resetStatistics();
+
                 message.textContent = "Error: " + error.message;
 
-                document.getElementById("totalStudents").textContent = 0;
-                document.getElementById("validRecords").textContent = 0;
-                document.getElementById("invalidRecords").textContent = 0;
-                document.getElementById("batchCount").textContent = 0;
-
             }
+
         }
+
     </script>
 
 </body>
